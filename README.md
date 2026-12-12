@@ -4,9 +4,9 @@ Daily static concert tracker that cross-references every artist in the **An Unex
 
 ## How It Works
 
-1. `scripts/build.py` authenticates with Spotify Client Credentials and fetches all artists from playlist `3BwLmZMirOFUDspUjp6u8L`.
-2. It queries the JamBase API (`jb-api/v1/events`) for upcoming events in `US-UT` over the next 365 days and filters to within 75 miles of `40.45,-111.88` (Provo through Salt Lake City / Ogden).
-3. Matched shows are rendered into `dist/index.html` and `dist/concerts.json`, sortable by soonest date or playlist track count.
+1. `scripts/build.py` authenticates with Spotify Client Credentials and fetches all artists (IDs, names, and track counts) from playlist `3BwLmZMirOFUDspUjp6u8L`.
+2. It queries the JamBase Data API v3 (`api.data.jambase.com/v3/events`) for upcoming events in `US-UT` over the next 365 days and filters to within 75 miles of `40.45,-111.88` (Provo through Salt Lake City / Ogden).
+3. Performers are matched by Spotify Artist ID (`sameAs`) or normalized name, then rendered into `dist/index.html` (*Upcoming Concerts*) and `dist/concerts.json`, sortable by soonest date or playlist track count.
 4. `.github/workflows/deploy.yml` runs once daily (`13:15 UTC`), on pushes to `main`, or manually via `workflow_dispatch`, and deploys `dist/` to Cloudflare Pages (`concerts-kutzen-org`).
 
 ## Local Usage
