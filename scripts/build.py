@@ -249,6 +249,10 @@ def match_events(
         if not ticket_url:
             ticket_url = ev.get("uri") or ev.get("url") or ""
 
+        if ticket_url:
+            parsed = urllib.parse.urlparse(ticket_url.strip())
+            ticket_url = ticket_url.strip() if parsed.scheme in ("http", "https") and parsed.netloc else ""
+
         max_tracks = max(a["track_count"] for a in matched_artists)
         matched_names = [a["name"] for a in sorted(matched_artists, key=lambda x: -x["track_count"])]
 
@@ -611,8 +615,10 @@ def main() -> None:
     print(f"Found {len(matches)} matching upcoming concerts within {radius} mi")
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
-    if (PUBLIC_DIR / "favicon.svg").exists():
-        shutil.copy2(PUBLIC_DIR / "favicon.svg", DIST_DIR / "favicon.svg")
+    for asset in ("favicon.svg", "_headers", "robots.txt"):
+        src_asset = PUBLIC_DIR / asset
+        if src_asset.exists():
+            shutil.copy2(src_asset, DIST_DIR / asset)
 
     (DIST_DIR / "concerts.json").write_text(
         json.dumps(
