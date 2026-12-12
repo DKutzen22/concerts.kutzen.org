@@ -92,7 +92,7 @@ def get_spotify_token(client_id: str, client_secret: str) -> str:
     return resp["access_token"]
 
 
-def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str, dict]]:
+def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str, dict], dict[str, str]]:
     headers = {"Authorization": f"Bearer {token}"}
     pl = http_json(f"https://api.spotify.com/v1/playlists/{playlist_id}", headers=headers)
     playlist_name = pl.get("name") or "An Unexpected Journey"
@@ -106,6 +106,7 @@ def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str,
         next_url = page.get("next")
 
     artists: dict[str, dict] = {}
+    id_to_key: dict[str, str] = {}
     for item in items:
         track = item.get("track") or item.get("item")
         if not track:
@@ -113,6 +114,7 @@ def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str,
         seen_in_track: set[str] = set()
         for art in track.get("artists") or []:
             raw_name = (art.get("name") or "").strip()
+            aid = (art.get("id") or "").strip()
             key = norm_artist(raw_name)
             if not key or key in seen_in_track:
                 continue
@@ -120,8 +122,10 @@ def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str,
             if key not in artists:
                 artists[key] = {"name": raw_name, "track_count": 0}
             artists[key]["track_count"] += 1
+            if aid:
+                id_to_key[aid] = key
 
-    return playlist_name, artists
+    return playlist_name, artists, id_to_key
 
 
 def fetch_jambase_events(
@@ -130,14 +134,17 @@ def fetch_jambase_events(
     start_dt: datetime,
     end_dt: datetime,
 ) -> list[dict]:
-    """Query JamBase API v1 for upcoming events in the target state."""
+    """Query JamBase Data API v3 for upcoming events in the target state."""
     events_by_id: dict[str, dict] = {}
     page = 1
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
 
     while True:
         params = urllib.parse.urlencode(
             {
-                "apikey": api_key,
                 "geoStateIso": state_iso,
                 "eventDateFrom": start_dt.strftime("%Y-%m-%d"),
                 "eventDateTo": end_dt.strftime("%Y-%m-%d"),
@@ -145,11 +152,11 @@ def fetch_jambase_events(
                 "page": str(page),
             }
         )
-        url = f"https://www.jambase.com/jb-api/v1/events?{params}"
-        data = http_json(url, headers={"Accept": "application/json"})
+        url = f"https://api.data.jambase.com/v3/events?{params}"
+        data = http_json(url, headers=headers)
         batch = data.get("events") or []
         for idx, ev in enumerate(batch):
-            eid = str(ev.get("identifier") or ev.get("@id") or ev.get("url") or f"{page}-{idx}")
+            eid = str(ev.get("identifier") or ev.get("uri") or ev.get("url") or f"{page}-{idx}")
             events_by_id[eid] = ev
 
         pagination = data.get("pagination") or {}
@@ -165,6 +172,7 @@ def fetch_jambase_events(
 def match_events(
     events: list[dict],
     artists_map: dict[str, dict],
+    id_to_key: dict[str, str],
     center_lat: float,
     center_lon: float,
     radius_miles: int,
@@ -173,7 +181,8 @@ def match_events(
 
     for ev in events:
         location = ev.get("location") or {}
-        geo = location.get("geo") or {}
+        addr = location.get("address") or {}
+        geo = addr.get("geo") or location.get("geo") or {}
         ev_lat = geo.get("latitude")
         ev_lon = geo.get("longitude")
         if ev_lat is not None and ev_lon is not None:
@@ -191,11 +200,24 @@ def match_events(
         matched_artists: list[dict] = []
         seen_keys: set[str] = set()
         for perf in performers:
-            pname = (perf.get("name") or "").strip()
-            key = norm_artist(pname)
-            if key in artists_map and key not in seen_keys:
-                seen_keys.add(key)
-                matched_artists.append(artists_map[key])
+            matched_key: str | None = None
+            for sa in perf.get("sameAs") or []:
+                ident = str(sa.get("identifier") or "")
+                if ident.startswith("spotify:"):
+                    sp_id = ident.split(":", 1)[1].strip()
+                    if sp_id in id_to_key:
+                        matched_key = id_to_key[sp_id]
+                        break
+
+            if not matched_key:
+                pname = (perf.get("name") or "").strip()
+                k = norm_artist(pname)
+                if k in artists_map:
+                    matched_key = k
+
+            if matched_key and matched_key not in seen_keys:
+                seen_keys.add(matched_key)
+                matched_artists.append(artists_map[matched_key])
 
         if not matched_artists:
             ev_key = norm_artist(ev.get("name") or "")
@@ -210,11 +232,10 @@ def match_events(
         local_time = start_raw[11:16] if len(start_raw) >= 16 and start_raw[10] == "T" else ""
 
         venue_name = location.get("name") or "TBA"
-        addr = location.get("address") or {}
         city = addr.get("addressLocality") or ""
         state = addr.get("addressRegion") or ""
         if isinstance(state, dict):
-            state = state.get("name") or ""
+            state = state.get("alternateName") or state.get("name") or ""
         loc_str = ", ".join(p for p in (city, state) if p)
 
         offers = ev.get("offers") or []
@@ -226,14 +247,14 @@ def match_events(
                 ticket_url = off["url"]
                 break
         if not ticket_url:
-            ticket_url = ev.get("url") or ""
+            ticket_url = ev.get("uri") or ev.get("url") or ""
 
         max_tracks = max(a["track_count"] for a in matched_artists)
         matched_names = [a["name"] for a in sorted(matched_artists, key=lambda x: -x["track_count"])]
 
         matches.append(
             {
-                "id": str(ev.get("identifier") or ev.get("@id") or ""),
+                "id": str(ev.get("identifier") or ev.get("uri") or ""),
                 "event_name": ev.get("name") or "",
                 "matched_artists": matched_names,
                 "max_track_count": max_tracks,
@@ -580,13 +601,13 @@ def main() -> None:
     end_utc = now_utc + timedelta(days=DAYS_AHEAD)
 
     token = get_spotify_token(spotify_id, spotify_secret)
-    playlist_name, artists_map = fetch_playlist_artists(playlist_id, token)
+    playlist_name, artists_map, id_to_key = fetch_playlist_artists(playlist_id, token)
     print(f"Loaded {len(artists_map)} unique artists from '{playlist_name}'")
 
     events = fetch_jambase_events(jb_key, state_iso, now_utc, end_utc)
     print(f"Fetched {len(events)} JamBase events in {state_iso}")
 
-    matches = match_events(events, artists_map, center_lat, center_lon, radius)
+    matches = match_events(events, artists_map, id_to_key, center_lat, center_lon, radius)
     print(f"Found {len(matches)} matching upcoming concerts within {radius} mi")
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
