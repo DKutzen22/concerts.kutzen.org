@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch artists from a Spotify playlist, find upcoming Ticketmaster concerts nearby,
+"""Fetch artists from a Spotify playlist, find upcoming JamBase concerts nearby,
 and render a static site to dist/index.html + dist/concerts.json.
 """
 
@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -24,7 +25,9 @@ DIST_DIR = ROOT / "dist"
 PUBLIC_DIR = ROOT / "public"
 
 DEFAULT_PLAYLIST_ID = "3BwLmZMirOFUDspUjp6u8L"  # An Unexpected Journey
-DEFAULT_LATLONG = "40.45,-111.88"  # Centered between Provo & Salt Lake City, UT
+DEFAULT_STATE_ISO = "US-UT"
+DEFAULT_LAT = 40.45  # Centered between Provo & Salt Lake City, UT
+DEFAULT_LON = -111.88
 DEFAULT_RADIUS_MILES = 75
 DAYS_AHEAD = 365
 MT_TZ = ZoneInfo("America/Denver")
@@ -49,6 +52,15 @@ def norm_artist(name: str) -> str:
     s = re.sub(r"[^a-z0-9\s]", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
+
+
+def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 3958.8
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
 def http_json(url: str, headers: dict[str, str] | None = None, data: bytes | None = None) -> dict:
@@ -112,73 +124,79 @@ def fetch_playlist_artists(playlist_id: str, token: str) -> tuple[str, dict[str,
     return playlist_name, artists
 
 
-def fetch_ticketmaster_events(
+def fetch_jambase_events(
     api_key: str,
-    latlong: str,
-    radius: int,
+    state_iso: str,
     start_dt: datetime,
     end_dt: datetime,
 ) -> list[dict]:
-    """Query Ticketmaster Discovery API in quarterly windows to stay under the 1,000-item paging cap."""
+    """Query JamBase API v1 for upcoming events in the target state."""
     events_by_id: dict[str, dict] = {}
-    window_start = start_dt
-    step = timedelta(days=92)
+    page = 1
 
-    while window_start < end_dt:
-        window_end = min(window_start + step, end_dt)
-        page = 0
-        while True:
-            params = urllib.parse.urlencode(
-                {
-                    "apikey": api_key,
-                    "classificationName": "music",
-                    "latlong": latlong,
-                    "radius": str(radius),
-                    "unit": "miles",
-                    "startDateTime": window_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "endDateTime": window_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "size": "200",
-                    "page": str(page),
-                    "sort": "date,asc",
-                }
-            )
-            url = f"https://app.ticketmaster.com/discovery/v2/events.json?{params}"
-            data = http_json(url)
-            embedded = data.get("_embedded") or {}
-            batch = embedded.get("events") or []
-            for ev in batch:
-                eid = ev.get("id")
-                if eid:
-                    events_by_id[eid] = ev
+    while True:
+        params = urllib.parse.urlencode(
+            {
+                "apikey": api_key,
+                "geoStateIso": state_iso,
+                "eventDateFrom": start_dt.strftime("%Y-%m-%d"),
+                "eventDateTo": end_dt.strftime("%Y-%m-%d"),
+                "perPage": "100",
+                "page": str(page),
+            }
+        )
+        url = f"https://www.jambase.com/jb-api/v1/events?{params}"
+        data = http_json(url, headers={"Accept": "application/json"})
+        batch = data.get("events") or []
+        for idx, ev in enumerate(batch):
+            eid = str(ev.get("identifier") or ev.get("@id") or ev.get("url") or f"{page}-{idx}")
+            events_by_id[eid] = ev
 
-            page_info = data.get("page") or {}
-            total_pages = int(page_info.get("totalPages") or 0)
-            page += 1
-            if page >= total_pages or page >= 5 or not batch:
-                break
-            time.sleep(0.22)  # Polite rate-limit spacing (Ticketmaster allows 5 req/sec)
-
-        window_start = window_end
+        pagination = data.get("pagination") or {}
+        total_pages = int(pagination.get("totalPages") or 1)
+        if page >= total_pages or not batch:
+            break
+        page += 1
+        time.sleep(0.25)
 
     return list(events_by_id.values())
 
 
-def match_events(events: list[dict], artists_map: dict[str, dict]) -> list[dict]:
+def match_events(
+    events: list[dict],
+    artists_map: dict[str, dict],
+    center_lat: float,
+    center_lon: float,
+    radius_miles: int,
+) -> list[dict]:
     matches: list[dict] = []
 
     for ev in events:
-        attractions = (ev.get("_embedded") or {}).get("attractions") or []
+        location = ev.get("location") or {}
+        geo = location.get("geo") or {}
+        ev_lat = geo.get("latitude")
+        ev_lon = geo.get("longitude")
+        if ev_lat is not None and ev_lon is not None:
+            try:
+                dist = haversine_miles(center_lat, center_lon, float(ev_lat), float(ev_lon))
+                if dist > radius_miles:
+                    continue
+            except (TypeError, ValueError):
+                pass
+
+        performers = ev.get("performer") or []
+        if isinstance(performers, dict):
+            performers = [performers]
+
         matched_artists: list[dict] = []
         seen_keys: set[str] = set()
-
-        for attr in attractions:
-            aname = (attr.get("name") or "").strip()
-            key = norm_artist(aname)
+        for perf in performers:
+            pname = (perf.get("name") or "").strip()
+            key = norm_artist(pname)
             if key in artists_map and key not in seen_keys:
                 seen_keys.add(key)
                 matched_artists.append(artists_map[key])
 
-        # Fallback: exact normalized event name match if no attraction matched
         if not matched_artists:
             ev_key = norm_artist(ev.get("name") or "")
             if ev_key in artists_map:
@@ -187,43 +205,44 @@ def match_events(events: list[dict], artists_map: dict[str, dict]) -> list[dict]
         if not matched_artists:
             continue
 
-        dates = ev.get("dates") or {}
-        start = dates.get("start") or {}
-        local_date = start.get("localDate") or ""
-        local_time = start.get("localTime") or ""
-        date_iso = start.get("dateTime") or f"{local_date}T{local_time or '23:59:59'}"
+        start_raw = (ev.get("startDate") or "").strip()
+        local_date = start_raw[:10] if len(start_raw) >= 10 else ""
+        local_time = start_raw[11:16] if len(start_raw) >= 16 and start_raw[10] == "T" else ""
 
-        venues = (ev.get("_embedded") or {}).get("venues") or []
-        venue = venues[0] if venues else {}
-        venue_name = venue.get("name") or "TBA"
-        city = (venue.get("city") or {}).get("name") or ""
-        state = (venue.get("state") or {}).get("stateCode") or ""
-        location = ", ".join(p for p in (city, state) if p)
+        venue_name = location.get("name") or "TBA"
+        addr = location.get("address") or {}
+        city = addr.get("addressLocality") or ""
+        state = addr.get("addressRegion") or ""
+        if isinstance(state, dict):
+            state = state.get("name") or ""
+        loc_str = ", ".join(p for p in (city, state) if p)
 
-        prices = ev.get("priceRanges") or []
-        price_str = ""
-        if prices and prices[0].get("min") is not None:
-            pmin = prices[0]["min"]
-            pmax = prices[0].get("max")
-            price_str = f"${pmin:.0f}–${pmax:.0f}" if pmax and pmax != pmin else f"From ${pmin:.0f}"
+        offers = ev.get("offers") or []
+        if isinstance(offers, dict):
+            offers = [offers]
+        ticket_url = ""
+        for off in offers:
+            if off.get("url"):
+                ticket_url = off["url"]
+                break
+        if not ticket_url:
+            ticket_url = ev.get("url") or ""
 
         max_tracks = max(a["track_count"] for a in matched_artists)
         matched_names = [a["name"] for a in sorted(matched_artists, key=lambda x: -x["track_count"])]
 
         matches.append(
             {
-                "id": ev.get("id") or "",
+                "id": str(ev.get("identifier") or ev.get("@id") or ""),
                 "event_name": ev.get("name") or "",
                 "matched_artists": matched_names,
                 "max_track_count": max_tracks,
                 "local_date": local_date,
-                "local_time": local_time[:5] if local_time else "",
-                "sort_key": date_iso,
+                "local_time": local_time,
+                "sort_key": start_raw or f"{local_date}T23:59:59",
                 "venue": venue_name,
-                "location": location,
-                "price": price_str,
-                "url": ev.get("url") or "",
-                "status": (dates.get("status") or {}).get("code") or "",
+                "location": loc_str,
+                "url": ticket_url,
             }
         )
 
@@ -266,7 +285,6 @@ def render_html(
         date_label = html.escape(format_display_date(m["local_date"], m["local_time"]))
         venue_label = html.escape(m["venue"])
         loc_label = html.escape(m["location"])
-        price_badge = f'<span class="pill pill-muted">{html.escape(m["price"])}</span>' if m["price"] else ""
         tracks_n = m["max_track_count"]
         tracks_label = f"{tracks_n} {'track' if tracks_n == 1 else 'tracks'}"
         search_blob = html.escape(
@@ -284,7 +302,6 @@ def render_html(
           <div class="show-top">
             <span class="show-date">{date_label}</span>
             <span class="pill pill-accent">{tracks_label}</span>
-            {price_badge}
           </div>
           <h2 class="show-artist">{artists_label}</h2>
           <p class="show-title">{event_title}</p>
@@ -441,10 +458,6 @@ def render_html(
       background-color: rgba(0, 188, 140, 0.14);
       color: var(--accent-teal);
     }}
-    .pill-muted {{
-      background-color: var(--bg-surface);
-      color: var(--text-muted);
-    }}
     .show-artist {{
       font-family: var(--font-heading);
       font-size: 1.15rem;
@@ -553,10 +566,13 @@ def main() -> None:
 
     spotify_id = os.environ["SPOTIFY_CLIENT_ID"].strip()
     spotify_secret = os.environ["SPOTIFY_CLIENT_SECRET"].strip()
-    tm_key = os.environ["TICKETMASTER_API_KEY"].strip()
+    jb_key = os.environ["JAMBASE_API_KEY"].strip()
 
     playlist_id = os.environ.get("SPOTIFY_PLAYLIST_ID", DEFAULT_PLAYLIST_ID).strip() or DEFAULT_PLAYLIST_ID
-    latlong = os.environ.get("CONCERTS_LATLONG", DEFAULT_LATLONG).strip() or DEFAULT_LATLONG
+    state_iso = os.environ.get("CONCERTS_STATE", DEFAULT_STATE_ISO).strip() or DEFAULT_STATE_ISO
+    latlong_raw = os.environ.get("CONCERTS_LATLONG", f"{DEFAULT_LAT},{DEFAULT_LON}").strip()
+    lat_str, lon_str = latlong_raw.split(",", 1)
+    center_lat, center_lon = float(lat_str), float(lon_str)
     radius = int(os.environ.get("CONCERTS_RADIUS_MILES", str(DEFAULT_RADIUS_MILES)))
 
     now_utc = datetime.now(timezone.utc)
@@ -566,11 +582,11 @@ def main() -> None:
     playlist_name, artists_map = fetch_playlist_artists(playlist_id, token)
     print(f"Loaded {len(artists_map)} unique artists from '{playlist_name}'")
 
-    events = fetch_ticketmaster_events(tm_key, latlong, radius, now_utc, end_utc)
-    print(f"Fetched {len(events)} Ticketmaster music events within {radius} mi of {latlong}")
+    events = fetch_jambase_events(jb_key, state_iso, now_utc, end_utc)
+    print(f"Fetched {len(events)} JamBase events in {state_iso}")
 
-    matches = match_events(events, artists_map)
-    print(f"Found {len(matches)} matching upcoming concerts")
+    matches = match_events(events, artists_map, center_lat, center_lon, radius)
+    print(f"Found {len(matches)} matching upcoming concerts within {radius} mi")
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     if (PUBLIC_DIR / "favicon.svg").exists():

@@ -33,7 +33,8 @@ jobs:
         env:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
-          TICKETMASTER_API_KEY: ${{ secrets.TICKETMASTER_API_KEY }}
+          JAMBASE_API_KEY: ${{ secrets.JAMBASE_API_KEY }}
+          CONCERTS_STATE: ${{ vars.CONCERTS_STATE }}
           CONCERTS_LATLONG: ${{ vars.CONCERTS_LATLONG }}
           CONCERTS_RADIUS_MILES: ${{ vars.CONCERTS_RADIUS_MILES }}
           SPOTIFY_PLAYLIST_ID: ${{ vars.SPOTIFY_PLAYLIST_ID }}
