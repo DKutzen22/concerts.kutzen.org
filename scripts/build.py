@@ -568,12 +568,13 @@ def main() -> None:
     spotify_secret = os.environ["SPOTIFY_CLIENT_SECRET"].strip()
     jb_key = os.environ["JAMBASE_API_KEY"].strip()
 
-    playlist_id = os.environ.get("SPOTIFY_PLAYLIST_ID", DEFAULT_PLAYLIST_ID).strip() or DEFAULT_PLAYLIST_ID
-    state_iso = os.environ.get("CONCERTS_STATE", DEFAULT_STATE_ISO).strip() or DEFAULT_STATE_ISO
-    latlong_raw = os.environ.get("CONCERTS_LATLONG", f"{DEFAULT_LAT},{DEFAULT_LON}").strip()
+    playlist_id = os.environ.get("SPOTIFY_PLAYLIST_ID", "").strip() or DEFAULT_PLAYLIST_ID
+    state_iso = os.environ.get("CONCERTS_STATE", "").strip() or DEFAULT_STATE_ISO
+    latlong_raw = os.environ.get("CONCERTS_LATLONG", "").strip() or f"{DEFAULT_LAT},{DEFAULT_LON}"
     lat_str, lon_str = latlong_raw.split(",", 1)
     center_lat, center_lon = float(lat_str), float(lon_str)
-    radius = int(os.environ.get("CONCERTS_RADIUS_MILES", str(DEFAULT_RADIUS_MILES)))
+    radius_raw = os.environ.get("CONCERTS_RADIUS_MILES", "").strip()
+    radius = int(radius_raw) if radius_raw else DEFAULT_RADIUS_MILES
 
     now_utc = datetime.now(timezone.utc)
     end_utc = now_utc + timedelta(days=DAYS_AHEAD)
