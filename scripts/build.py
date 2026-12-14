@@ -253,6 +253,8 @@ def match_events(
             parsed = urllib.parse.urlparse(ticket_url.strip())
             ticket_url = ticket_url.strip() if parsed.scheme in ("http", "https") and parsed.netloc else ""
 
+        ga_price = extract_ga_price(offers)
+
         max_tracks = max(a["track_count"] for a in matched_artists)
         matched_names = [a["name"] for a in sorted(matched_artists, key=lambda x: -x["track_count"])]
 
@@ -268,11 +270,57 @@ def match_events(
                 "venue": venue_name,
                 "location": loc_str,
                 "url": ticket_url,
+                "ga_price": ga_price,
             }
         )
 
     matches.sort(key=lambda m: (m["sort_key"], -m["max_track_count"], m["event_name"]))
     return matches
+
+
+def format_price_value(value: float, currency: str) -> str:
+    amount = f"{int(value)}" if value == int(value) else f"{value:.2f}"
+    if currency == "USD":
+        return f"${amount}"
+    return f"{amount} {currency}"
+
+
+def extract_ga_price(offers: list[dict]) -> str | None:
+    """Extract general-admission / base ticket price from JamBase offers."""
+    if not offers:
+        return None
+
+    def offer_rank(off: dict) -> tuple[int, int]:
+        name = str(off.get("name") or off.get("description") or "").lower()
+        cat = str(off.get("category") or "").lower()
+        is_ga = 0 if ("general admission" in name or re.search(r"\bga\b", name)) else 1
+        is_primary = 0 if cat == "ticketinglinkprimary" else 1
+        return (is_ga, is_primary)
+
+    for off in sorted(offers, key=offer_rank):
+        specs = off.get("priceSpecification")
+        if not specs:
+            continue
+        if isinstance(specs, dict):
+            specs = [specs]
+        for spec in specs:
+            if not isinstance(spec, dict):
+                continue
+            currency = str(spec.get("priceCurrency") or "USD").upper()
+            raw = spec.get("price")
+            if raw is None:
+                raw = spec.get("minPrice") if spec.get("minPrice") is not None else spec.get("lowPrice")
+            if raw is None:
+                continue
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if val < 0:
+                continue
+            prefix = "From " if spec.get("price") is None else ""
+            return f"{prefix}{format_price_value(val, currency)}"
+    return None
 
 
 def format_display_date(local_date: str, local_time: str) -> str:
@@ -315,6 +363,11 @@ def render_html(
         search_blob = html.escape(
             f"{' '.join(m['matched_artists'])} {m['event_name']} {m['venue']} {m['location']}".lower()
         )
+        ga_badge = (
+            f'<span class="ga-price">GA {html.escape(m["ga_price"])}</span>'
+            if m.get("ga_price")
+            else ""
+        )
         ticket_btn = (
             f'<a href="{html.escape(m["url"])}" class="btn-ticket" target="_blank" rel="noopener noreferrer">Tickets →</a>'
             if m["url"]
@@ -332,7 +385,7 @@ def render_html(
           <p class="show-title">{event_title}</p>
           <p class="show-venue">{venue_label}{f' · {loc_label}' if loc_label else ''}</p>
         </div>
-        <div class="show-action">{ticket_btn}</div>
+        <div class="show-action">{ga_badge}{ticket_btn}</div>
       </article>"""
         )
 
@@ -498,6 +551,23 @@ def render_html(
       margin: 0.25rem 0 0;
       font-size: 0.85rem;
       color: var(--text-muted);
+    }}
+    .show-action {{
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-shrink: 0;
+    }}
+    .ga-price {{
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--accent-teal);
+      background-color: rgba(0, 188, 140, 0.12);
+      border: 1px solid var(--border-accent);
+      padding: 0.35rem 0.6rem;
+      border-radius: 0.45rem;
+      white-space: nowrap;
     }}
     .btn-ticket {{
       display: inline-block;
