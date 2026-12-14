@@ -513,6 +513,24 @@ def render_html(
     .btn-ticket:hover {{
       background-color: var(--accent-primary-hover);
     }}
+    .site-footer {{
+      margin-top: 2.5rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }}
+    .site-footer a {{
+      color: var(--accent-teal);
+      text-decoration: none;
+    }}
+    .site-footer a:hover {{
+      text-decoration: underline;
+    }}
     .empty {{
       color: var(--text-muted);
       padding: 2rem 0;
@@ -553,6 +571,11 @@ def render_html(
     <section id="shows" class="shows" aria-label="Upcoming concerts">
 {list_content}
     </section>
+
+    <footer class="site-footer">
+      <span>Event data via JamBase &amp; Spotify</span>
+      <a href="https://www.kutzen.org/license.html">Licensing</a>
+    </footer>
   </main>
 
   <script>
