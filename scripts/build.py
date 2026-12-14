@@ -758,14 +758,21 @@ def render_html(
       letter-spacing: -0.02em;
     }}
     .theme-btn {{
-      background: var(--bg-surface, #f8f9fa);
-      color: var(--text-primary, #212529);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.35rem 0.45rem;
+      background: transparent;
+      color: var(--text-secondary, #495057);
       border: 1px solid var(--border-subtle, #dee2e6);
-      border-radius: 0.45rem;
-      padding: 0.4rem 0.7rem;
-      font-family: var(--font-mono, monospace);
-      font-size: 0.8rem;
+      border-radius: var(--radius-md, 0.25rem);
       cursor: pointer;
+      line-height: 1;
+      transition: color 0.15s ease-in-out, border-color 0.15s ease-in-out;
+    }}
+    .theme-btn:hover {{
+      color: var(--accent-text, #087c65);
+      border-color: var(--accent, #18bc9c);
     }}
     .subtitle {{
       color: var(--text-secondary, #495057);
@@ -960,14 +967,22 @@ def render_html(
     }}
     .site-footer {{
       margin-top: 2.5rem;
-      padding-top: 1.25rem;
+      padding: 1.25rem 0 0;
+      background-color: transparent;
       border-top: 1px solid var(--border-subtle, #dee2e6);
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      gap: 0.5rem 1rem;
+      align-items: center;
+      gap: 0.75rem 1rem;
       font-size: 0.85rem;
       color: var(--text-muted, #596068);
+    }}
+    .footer-links {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.9rem;
     }}
     .site-footer a {{
       color: var(--accent-text, #087c65);
@@ -994,16 +1009,26 @@ def render_html(
     <header class="hero">
       <div class="hero-top">
         <h1>Concerts</h1>
-        <button type="button" id="theme-toggle" class="theme-btn">Theme</button>
+        <button
+          type="button"
+          id="theme-toggle"
+          class="theme-btn"
+          role="switch"
+          aria-checked="false"
+          title="Toggle dark mode"
+          aria-label="Toggle dark mode"
+        >
+          <svg class="icon-moon" width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M11 4a4 4 0 0 1 0 8H8a5 5 0 0 0 2-4 5 5 0 0 0-2-4zm-6 8a4 4 0 1 1 0-8 4 4 0 0 1 0 8M0 8a5 5 0 0 0 5 5h6a5 5 0 0 0 0-10H5a5 5 0 0 0-5 5" />
+          </svg>
+          <svg class="icon-sun" width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M5 3a5 5 0 0 0 0 10h6a5 5 0 0 0 0-10zm6 9a4 4 0 1 1 0-8 4 4 0 0 1 0 8" />
+          </svg>
+        </button>
       </div>
       <p class="subtitle">
         Upcoming shows within {radius_miles} miles over the next year for artists in <strong>{html.escape(playlists_str)}</strong>.
       </p>
-      <div class="feed-links">
-        <a href="/concerts.ics">Calendar Feed (.ics)</a>
-        <a href="/rss.xml">RSS Feed</a>
-        <a href="/concerts.json">JSON</a>
-      </div>
       <dl class="stats">
         <div class="stat"><dt>Matching Shows</dt><dd>{len(matches)}</dd></div>
         <div class="stat"><dt>Artists Touring</dt><dd>{unique_touring}</dd></div>
@@ -1034,21 +1059,26 @@ def render_html(
 
     <footer class="site-footer">
       <span>Event data via JamBase &amp; Spotify</span>
-      <a href="https://www.kutzen.org/license.html">Licensing</a>
+      <div class="footer-links">
+        <a href="/concerts.ics">Calendar (.ics)</a>
+        <a href="/rss.xml">RSS</a>
+        <a href="/concerts.json">JSON</a>
+        <a href="https://www.kutzen.org/license.html">Licensing</a>
+      </div>
     </footer>
   </main>
 
   <script>
     const root = document.documentElement;
     const themeBtn = document.getElementById('theme-toggle');
-    function syncThemeLabel(t) {{
-      themeBtn.textContent = t === 'dark' ? 'Light Mode' : 'Dark Mode';
+    function syncThemeState(t) {{
+      themeBtn.setAttribute('aria-checked', String(t === 'dark'));
     }}
-    syncThemeLabel(root.getAttribute('data-theme') || 'light');
+    syncThemeState(root.getAttribute('data-theme') || 'light');
     themeBtn.addEventListener('click', () => {{
       const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       root.setAttribute('data-theme', next);
-      syncThemeLabel(next);
+      syncThemeState(next);
       try {{
         localStorage.setItem('theme', next);
         const domain = location.hostname.endsWith('kutzen.org') ? '; domain=.kutzen.org' : '';
