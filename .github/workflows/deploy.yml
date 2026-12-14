@@ -34,10 +34,12 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           JAMBASE_API_KEY: ${{ secrets.JAMBASE_API_KEY }}
+          SEATGEEK_CLIENT_ID: ${{ secrets.SEATGEEK_CLIENT_ID }}
           CONCERTS_STATE: ${{ vars.CONCERTS_STATE }}
           CONCERTS_LATLONG: ${{ vars.CONCERTS_LATLONG }}
           CONCERTS_RADIUS_MILES: ${{ vars.CONCERTS_RADIUS_MILES }}
           SPOTIFY_PLAYLIST_ID: ${{ vars.SPOTIFY_PLAYLIST_ID }}
+          SPOTIFY_PLAYLIST_IDS: ${{ vars.SPOTIFY_PLAYLIST_IDS }}
         run: python3 scripts/build.py
 
       - name: Deploy to Cloudflare Pages
